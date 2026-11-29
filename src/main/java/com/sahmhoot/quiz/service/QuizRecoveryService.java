@@ -86,7 +86,7 @@ public class QuizRecoveryService implements ApplicationRunner {
     if (closed.closedAt() == null) throw new IllegalStateException("Closed question needs closedAt");
 
     Instant opensAt = feedback.nextOpensAt(snapshot.roomId(), snapshot.runId(), closed.id())
-        .orElseGet(() -> closed.closedAt().plusSeconds(3));
+        .orElseGet(() -> closed.closedAt().plusSeconds(QuizTiming.FEEDBACK_SECONDS));
     resume(snapshot.roomId(), opensAt, action);
   }
 

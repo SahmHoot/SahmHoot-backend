@@ -64,7 +64,7 @@ public class RoomQuizStateAdapter implements RoomQuizStatePort {
         .map(RunChoice::getId).findFirst().orElseThrow() : null;
     Instant nextOpensAt = phase == Phase.FEEDBACK
         ? feedback.nextOpensAt(roomId, run.getId(), current.getId())
-            .orElseGet(() -> current.getClosedAt().plusSeconds(3)) : null;
+            .orElseGet(() -> current.getClosedAt().plusSeconds(QuizTiming.FEEDBACK_SECONDS)) : null;
     var question = new CurrentQuestion(current.getId(), allQuestions.indexOf(current) + 1,
         current.getType().name(), current.getTimeLimitSeconds(), current.getContent(),
         currentChoices.stream().map(choice -> new Choice(choice.getId(), choice.getOrderNo(), choice.getContent())).toList(),
