@@ -12,7 +12,9 @@ set -euo pipefail
 
 pid="${1:?사용법: $0 <PID> [출력 파일]}"
 out="${2:-monitor.csv}"
-kill -0 "$pid" 2>/dev/null || { echo "PID ${pid} 프로세스가 없습니다" >&2; exit 1; }
+[[ "$pid" =~ ^[1-9][0-9]*$ ]] || { echo "PID는 양의 정수 하나여야 합니다" >&2; exit 1; }
+# kill -0은 다른 사용자의 프로세스(운영 서버의 sahmhoot 계정 등)에 권한 오류로 실패하므로 ps로 확인한다.
+ps -p "$pid" > /dev/null 2>&1 || { echo "PID ${pid} 프로세스가 없습니다" >&2; exit 1; }
 echo "time,cpu_percent,rss_kb" > "$out"
 
 case "$(uname -s)" in
