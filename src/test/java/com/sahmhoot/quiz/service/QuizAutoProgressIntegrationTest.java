@@ -76,7 +76,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 @ActiveProfiles("test")
 class QuizAutoProgressIntegrationTest {
 
-  /** 퀴즈 시작 시각. 아래 기대 시각은 모두 여기서부터 센다. */
+  /** 첫 문항 풀이 시작 시각. 시작 요청은 준비 시간 3초 전이다. */
   private static final Instant T0 = Instant.parse("2026-11-04T10:00:00Z");
 
   @TestConfiguration
@@ -85,7 +85,7 @@ class QuizAutoProgressIntegrationTest {
     @Bean
     @Primary
     MutableClock testClock() {
-      return new MutableClock(T0);
+      return new MutableClock(T0.minusSeconds(3));
     }
 
     @Bean
@@ -121,7 +121,7 @@ class QuizAutoProgressIntegrationTest {
   private Long roomId;
 
   @BeforeEach void setup() {
-    clock.setTo(T0);
+    clock.setTo(T0.minusSeconds(3));
     scheduler.reset();
     professor = user(Role.PROFESSOR, "김교수");
     student = user(Role.STUDENT, "이학생");
@@ -158,13 +158,13 @@ class QuizAutoProgressIntegrationTest {
 
     List<RunQuestion> questions = runQuestions.findByQuizRunIdOrderByOrderNoAsc(started.runId());
     assertThat(questions).allMatch(RunQuestion::isClosed);
-    // 1번 0초 열림 → 11초 닫힘 → 14초 2번 열림 → 35초 닫힘 → 38초 3번 열림 → 69초 닫힘 → 72초 결과
+    // 1번 0초 열림 → 11초 닫힘 → 19초 2번 열림 → 40초 닫힘 → 48초 3번 열림 → 79초 닫힘 → 87초 결과
     assertThat(questions).extracting(RunQuestion::getClosesAt)
-        .containsExactly(T0.plusSeconds(10), T0.plusSeconds(34), T0.plusSeconds(68));
+        .containsExactly(T0.plusSeconds(10), T0.plusSeconds(39), T0.plusSeconds(78));
     assertThat(questions).extracting(RunQuestion::getClosedAt)
-        .containsExactly(T0.plusSeconds(11), T0.plusSeconds(35), T0.plusSeconds(69));
+        .containsExactly(T0.plusSeconds(11), T0.plusSeconds(40), T0.plusSeconds(79));
     assertThat(runStatus(started.runId())).isEqualTo("FINISHED");
-    assertThat(clock.instant()).isEqualTo(T0.plusSeconds(72));
+    assertThat(clock.instant()).isEqualTo(T0.plusSeconds(87));
 
     // 마감 3번 + 다음 문항 열기 2번 + 결과 1번. 마감이 두 번 실행되거나 빠진 예약이 없다.
     assertThat(scheduler.executedCount()).isEqualTo(6);
@@ -184,17 +184,17 @@ class QuizAutoProgressIntegrationTest {
     // 5초에 조기 마감(전원 응답 시 AnswerService가 부르는 것과 같은 메서드)
     clock.setTo(T0.plusSeconds(5));
     quizCoreService.closeQuestion(roomId, first);
-    // 남은 예약: 8초 2번 열기, 11초 1번의 원래 마감
-    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(8), T0.plusSeconds(11));
+    // 남은 예약: 11초 원래 마감과 13초 2번 열기
+    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(11), T0.plusSeconds(13));
 
-    scheduler.runNext();   // 8초: 2번 열림, 29초 마감 예약
-    scheduler.runNext();   // 11초: 1번의 늦은 마감 예약 → 이미 닫혀 무시
+    scheduler.runNext();   // 11초: 1번의 늦은 마감 예약은 무시
+    scheduler.runNext();   // 13초: 2번 열기(34초 마감 예약)
 
     List<RunQuestion> questions = runQuestions.findByQuizRunIdOrderByOrderNoAsc(started.runId());
     assertThat(questions.get(0).getClosedAt()).isEqualTo(T0.plusSeconds(5));
     assertThat(questions.get(1).getStatus()).isEqualTo(RunQuestionStatus.OPEN);
     // 늦은 예약이 다음 진행을 또 걸지 않았다: 남은 것은 2번의 마감 하나뿐
-    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(29));
+    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(34));
   }
 
   @Test
@@ -246,10 +246,10 @@ class QuizAutoProgressIntegrationTest {
   }
 
   @Test
-  @DisplayName("초 미만 시각에 시작해도 저장·예약·답 검증이 같은 마감 시각을 쓰고 피드백은 3초다")
+  @DisplayName("초 미만 시각에 시작해도 저장·예약·답 검증이 같은 마감 시각을 쓰고 정답 연출 3초와 확인 카운트다운 5초는 총 8초다")
   void fractionalStartKeepsDeadlineAndFeedbackConsistent() {
     // 10:00:00.200 + 10초 = 10:00:10.200 → 올림해서 11초가 마감, 12초가 허용 끝이다.
-    clock.setTo(T0.plusMillis(200));
+    clock.setTo(T0.minusSeconds(3).plusMillis(200));
     StartQuizResponse started = startQuiz(10, 20);
     Long participantId = joinAsStudent();
     Long choiceId = runChoices.findByRunQuestionIdOrderByOrderNoAsc(started.firstRunQuestionId()).getFirst().getId();
@@ -272,12 +272,12 @@ class QuizAutoProgressIntegrationTest {
     assertThat(clock.instant()).isEqualTo(T0.plusSeconds(12));
     assertThat(runQuestions.findById(started.firstRunQuestionId()).orElseThrow().getClosedAt())
         .isEqualTo(T0.plusSeconds(12));
-    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(15));
+    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(20));
   }
 
   @Test
-  @DisplayName("마감 예약이 늦게 실행돼도 다음 문항은 실제 처리 3초 뒤에 열리고, 닫힌 시각은 closesAt + 1초로 기록된다")
-  void delayedCloseKeepsThreeSecondFeedback() {
+  @DisplayName("마감 예약이 늦게 실행돼도 다음 문항은 실제 처리 8초 뒤에 열리고, 닫힌 시각은 closesAt + 1초로 기록된다")
+  void delayedCloseKeepsEightSecondFeedback() {
     StartQuizResponse started = startQuiz(10, 20);
 
     // 11초에 걸린 마감 예약이 16초에야 실행된 상황
@@ -286,18 +286,18 @@ class QuizAutoProgressIntegrationTest {
 
     assertThat(runQuestions.findById(started.firstRunQuestionId()).orElseThrow().getClosedAt())
         .isEqualTo(T0.plusSeconds(11));
-    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(19));
+    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(24));
 
     ArgumentCaptor<Object> sent = ArgumentCaptor.forClass(Object.class);
     verify(messaging, atLeastOnce()).convertAndSend(eq("/topic/rooms/" + roomId + "/quiz"), sent.capture());
     assertThat(sent.getAllValues()).filteredOn(QuestionClosedMessage.class::isInstance).singleElement()
         .isInstanceOfSatisfying(QuestionClosedMessage.class,
-            message -> assertThat(message.nextOpensAt()).isEqualTo(T0.plusSeconds(19)));
+            message -> assertThat(message.nextOpensAt()).isEqualTo(T0.plusSeconds(24)));
 
     scheduler.runNext();
 
     assertThat(runQuestions.findByQuizRunIdOrderByOrderNoAsc(started.runId()).get(1).getOpenedAt())
-        .isEqualTo(T0.plusSeconds(19));
+        .isEqualTo(T0.plusSeconds(24));
   }
 
   @Test
@@ -320,7 +320,7 @@ class QuizAutoProgressIntegrationTest {
   }
 
   @Test
-  @DisplayName("재시작 시 이미 지난 열린 문항을 즉시 닫고 처리 시각부터 피드백 3초를 보장한다 (#25)")
+  @DisplayName("재시작 시 이미 지난 열린 문항을 즉시 닫고 처리 시각부터 피드백 8초를 보장한다 (#25)")
   void recoversExpiredOpenQuestion() {
     StartQuizResponse started = startQuiz(10, 20);
     scheduler.reset();
@@ -331,16 +331,16 @@ class QuizAutoProgressIntegrationTest {
     RunQuestion first = runQuestions.findById(started.firstRunQuestionId()).orElseThrow();
     assertThat(first.isClosed()).isTrue();
     assertThat(first.getClosedAt()).isEqualTo(T0.plusSeconds(11));
-    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(53));
+    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(58));
     // 즉시 마감 직후 다시 복구해도 기록용 closedAt 때문에 피드백이 조기에 끝나지 않는다.
     recovery.recoverRunningQuizzes();
-    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(53));
+    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(58));
     scheduler.runAll();
     assertThat(runStatus(started.runId())).isEqualTo("FINISHED");
   }
 
   @Test
-  @DisplayName("마감 이벤트의 메모리가 없어도 DB closedAt + 3초에 다음 문항을 예약한다 (#25)")
+  @DisplayName("마감 이벤트의 메모리가 없어도 DB closedAt + 8초에 다음 문항을 예약한다 (#25)")
   void recoversRemainingFeedbackFromDatabase() {
     StartQuizResponse started = startQuiz(10, 20);
     loseScheduleDuringFeedback(started, T0.plusSeconds(5));
@@ -348,12 +348,12 @@ class QuizAutoProgressIntegrationTest {
 
     recovery.recoverRunningQuizzes();
 
-    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(8));
+    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(13));
     scheduler.runNext();
     RunQuestion next = runQuestions.findByQuizRunIdOrderByOrderNoAsc(started.runId()).get(1);
     assertThat(next.isOpen()).isTrue();
-    assertThat(next.getOpenedAt()).isEqualTo(T0.plusSeconds(8));
-    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(29));
+    assertThat(next.getOpenedAt()).isEqualTo(T0.plusSeconds(13));
+    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(34));
   }
 
   @Test
@@ -380,7 +380,7 @@ class QuizAutoProgressIntegrationTest {
 
     recovery.recoverRunningQuizzes();
 
-    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(8));
+    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(13));
     scheduler.runNext();
     recovery.recoverRunningQuizzes();
     assertThat(runStatus(started.runId())).isEqualTo("FINISHED");
@@ -469,9 +469,30 @@ class QuizAutoProgressIntegrationTest {
     }
     assertThat(runQuestions.findById(started.firstRunQuestionId()).orElseThrow().isClosed()).isTrue();
     assertThat(sentMessageTypes()).filteredOn(QuestionClosedMessage.class::equals).hasSize(1);
-    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(11), T0.plusSeconds(14));
+    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(11), T0.plusSeconds(19));
     scheduler.runNext(); // 원래 마감 예약도 중복 마감·예약을 만들지 않는다.
-    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(14));
+    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(19));
+  }
+
+  @Test
+  @DisplayName("첫 문항은 학생 준비 중 답을 받지 않고 준비가 끝난 뒤 제한시간을 온전히 제공한다")
+  void firstQuestionHasServerControlledPreparation() {
+    var started = startQuiz(10);
+    var question = runQuestions.findById(started.firstRunQuestionId()).orElseThrow();
+    assertThat(question.getOpenedAt()).isEqualTo(T0);
+    assertThat(started.closesAt()).isEqualTo(T0.plusSeconds(10));
+    Long participantId = joinAsStudent();
+    Long choiceId = runChoices.findByRunQuestionIdOrderByOrderNoAsc(question.getId()).getFirst().getId();
+    assertThatThrownBy(() -> answerService.submitAnswer(roomId, participantId,
+        new SubmitAnswerRequest(question.getId(), choiceId)))
+        .isInstanceOfSatisfying(BusinessException.class,
+            error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.QUESTION_CLOSED));
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM answers WHERE run_question_id = ?",
+        Integer.class, question.getId())).isZero();
+    clock.setTo(T0);
+    answerService.submitAnswer(roomId, participantId, new SubmitAnswerRequest(question.getId(), choiceId));
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM answers WHERE run_question_id = ?",
+        Integer.class, question.getId())).isOne();
   }
 
   private void awaitRace(CountDownLatch start) {
