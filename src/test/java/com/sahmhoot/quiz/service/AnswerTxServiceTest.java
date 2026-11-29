@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -112,6 +113,32 @@ class AnswerTxServiceTest {
     assertThat(result.shouldClose()).isFalse();
 
     verify(answerRepository).save(any(Answer.class));
+  }
+
+  @Test
+  @DisplayName("전체 응답 수가 접속자 수보다 적으면 접속자 응답 수를 조회하지 않고 마감하지 않는다")
+  void submitAnswer_fewerAnswersThanOnline_skipsOnlineCount() {
+    Long runQuestionId = 812L;
+    QuizRun quizRun = QuizRun.builder().id(77L).roomId(42L).status(QuizRunStatus.RUNNING).build();
+    RunQuestion question = RunQuestion.builder()
+        .id(runQuestionId)
+        .quizRun(quizRun)
+        .status(RunQuestionStatus.OPEN)
+        .closesAt(Instant.now().plusSeconds(10))
+        .build();
+    RunChoice choice = RunChoice.builder().id(3001L).runQuestion(question).content("보기 1").orderNo(1).correct(true).build();
+
+    given(runQuestionRepository.findById(runQuestionId)).willReturn(Optional.of(question));
+    given(runChoiceRepository.findByIdAndRunQuestionId(3001L, runQuestionId)).willReturn(Optional.of(choice));
+    given(answerRepository.findByRunQuestionIdAndParticipantId(runQuestionId, 900L)).willReturn(Optional.empty());
+    given(answerRepository.countByRunQuestionId(runQuestionId)).willReturn(2L);
+
+    SubmitAnswerTxResult result = answerTxService.submitAnswer(
+        42L, 900L, new SubmitAnswerRequest(runQuestionId, 3001L), Set.of(900L, 901L, 902L));
+
+    assertThat(result.answeredCount()).isEqualTo(2);
+    assertThat(result.shouldClose()).isFalse();
+    verify(answerRepository, never()).countByRunQuestionIdAndParticipantIdIn(any(), any());
   }
 
   @Test

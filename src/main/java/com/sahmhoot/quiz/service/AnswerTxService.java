@@ -60,7 +60,9 @@ public class AnswerTxService {
     saveOrUpdateAnswer(question, participantId, choice, now);
 
     long answeredCount = answerRepository.countByRunQuestionId(question.getId());
-    boolean shouldClose = hasEveryOnlineParticipantAnswered(question.getId(), onlineParticipantIds);
+    // 전체 응답 수가 접속자 수보다 적으면 접속자 전원이 답했을 수 없다. 접속자 응답 수 조회(IN 목록)는 이때 생략한다(#48).
+    boolean shouldClose = answeredCount >= onlineParticipantIds.size()
+        && hasEveryOnlineParticipantAnswered(question.getId(), onlineParticipantIds);
 
     return new SubmitAnswerTxResult(question.getId(), (int) answeredCount, shouldClose);
   }

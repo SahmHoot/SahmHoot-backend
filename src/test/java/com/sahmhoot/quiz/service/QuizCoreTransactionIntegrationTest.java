@@ -1,5 +1,6 @@
 package com.sahmhoot.quiz.service;
 
+import org.springframework.transaction.support.TransactionTemplate;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -73,24 +74,36 @@ class QuizCoreTransactionIntegrationTest {
 
     @Bean
     public PlatformTransactionManager transactionManager(RoomLockManager roomLockManager) {
+      // REQUIRED 전파처럼 바깥 트랜잭션만 기록한다. 안쪽 @Transactional은 기존 트랜잭션에 합류한다.
+      ThreadLocal<Integer> depth = ThreadLocal.withInitial(() -> 0);
       return new PlatformTransactionManager() {
         @Override
         public TransactionStatus getTransaction(TransactionDefinition definition) throws TransactionException {
-          boolean locked = roomLockManager.isLocked(42L);
-          eventLog.add("TX_BEGIN (locked=" + locked + ")");
-          return new SimpleTransactionStatus();
+          boolean outer = depth.get() == 0;
+          depth.set(depth.get() + 1);
+          if (outer) {
+            boolean locked = roomLockManager.isLocked(42L);
+            eventLog.add("TX_BEGIN (locked=" + locked + ")");
+          }
+          return new SimpleTransactionStatus(outer);
         }
 
         @Override
         public void commit(TransactionStatus status) throws TransactionException {
-          boolean locked = roomLockManager.isLocked(42L);
-          eventLog.add("TX_COMMIT (locked=" + locked + ")");
+          depth.set(depth.get() - 1);
+          if (status.isNewTransaction()) {
+            boolean locked = roomLockManager.isLocked(42L);
+            eventLog.add("TX_COMMIT (locked=" + locked + ")");
+          }
         }
 
         @Override
         public void rollback(TransactionStatus status) throws TransactionException {
-          boolean locked = roomLockManager.isLocked(42L);
-          eventLog.add("TX_ROLLBACK (locked=" + locked + ")");
+          depth.set(depth.get() - 1);
+          if (status.isNewTransaction()) {
+            boolean locked = roomLockManager.isLocked(42L);
+            eventLog.add("TX_ROLLBACK (locked=" + locked + ")");
+          }
         }
       };
     }
@@ -189,10 +202,12 @@ class QuizCoreTransactionIntegrationTest {
     public AnswerService answerService(
         RoomLockManager roomLockManager,
         AnswerTxService answerTxService,
-        QuizCoreService quizCoreService
+        QuizCoreService quizCoreService,
+        PlatformTransactionManager transactionManager
     ) {
       return new AnswerService(roomLockManager, answerTxService, quizCoreService, roomPort(),
-          mock(ParticipantPresencePort.class), mock(AnswerProgressPublisher.class));
+          mock(ParticipantPresencePort.class), mock(AnswerProgressPublisher.class),
+          new TransactionTemplate(transactionManager));
     }
   }
 

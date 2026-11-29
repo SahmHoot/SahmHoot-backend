@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @ExtendWith(MockitoExtension.class)
@@ -48,7 +49,7 @@ class AnswerServiceTest {
     answerService = new AnswerService(
         roomLockManager,
         answerTxService,
-        quizCoreService, rooms, presence, progress
+        quizCoreService, rooms, presence, progress, TransactionOperations.withoutTransaction()
     );
   }
 
