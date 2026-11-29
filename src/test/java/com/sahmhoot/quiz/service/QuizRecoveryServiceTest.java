@@ -107,13 +107,13 @@ class QuizRecoveryServiceTest {
   }
 
   @Test
-  @DisplayName("피드백 시간이 남으면 closedAt + 3초에 다음 문항의 실제 orderNo를 예약한다")
+  @DisplayName("피드백 시간이 남으면 closedAt + 8초에 다음 문항의 실제 orderNo를 예약한다")
   void restoresNextQuestionAfterFeedback() {
     givenRunning(closed(810L, 2, T0.minusSeconds(1)), ready(811L, 7));
 
     recovery.recoverRunningQuizzes();
 
-    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(2));
+    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(7));
     scheduler.runNext();
     verify(core).openQuestion(42L, 77L, 7);
   }
@@ -132,7 +132,7 @@ class QuizRecoveryServiceTest {
   @Test
   @DisplayName("피드백 종료와 현재 시각이 같으면 다음 문항을 즉시 연다")
   void opensNextAtExactDeadline() {
-    givenRunning(closed(810L, 1, T0.minusSeconds(3)), ready(811L, 2));
+    givenRunning(closed(810L, 1, T0.minusSeconds(8)), ready(811L, 2));
 
     recovery.recoverRunningQuizzes();
 
@@ -146,7 +146,7 @@ class QuizRecoveryServiceTest {
 
     recovery.recoverRunningQuizzes();
 
-    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(2));
+    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(7));
     scheduler.runNext();
     verify(core).finishQuiz(42L, 77L);
   }

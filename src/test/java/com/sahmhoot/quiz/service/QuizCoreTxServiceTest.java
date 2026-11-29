@@ -218,6 +218,8 @@ class QuizCoreTxServiceTest {
     assertThat(response.totalQuestions()).isEqualTo(1);
     assertThat(response.firstRunQuestionId()).isEqualTo(810L);
     assertThat(q1.getStatus()).isEqualTo(RunQuestionStatus.OPEN);
+    assertThat(q1.getOpenedAt()).isEqualTo(Instant.now(clock).plusSeconds(3));
+    assertThat(response.closesAt()).isEqualTo(q1.getOpenedAt().plusSeconds(15));
 
     // rooms.status PLAYING 전환 및 문제 복사 검증
     verify(roomPort).updateStatus(roomId, RoomStatus.PLAYING);
@@ -392,7 +394,7 @@ class QuizCoreTxServiceTest {
     assertThat(result.nextOrderNo()).isNull();
     assertThat(result.nextOpensAt()).isNotNull();
 
-    // 결과 집계는 3초 뒤 finishQuiz에서 수행되므로 closeQuestion 중에는 호출되지 않아야 함
+    // 결과 집계는 8초 뒤 finishQuiz에서 수행되므로 closeQuestion 중에는 호출되지 않아야 함
     verify(quizResultService, never()).aggregateResult(any());
     assertThat(quizCoreTxService.closeQuestion(roomId, questionId).processed()).isFalse();
     assertThat(publishedMessage()).isInstanceOfSatisfying(QuestionClosedMessage.class, message -> {
@@ -451,7 +453,7 @@ class QuizCoreTxServiceTest {
   }
 
   @Test
-  @DisplayName("finishQuiz: 3초 뒤 스케줄러가 호출하면 회차를 FINISHED로 변경하고 결과를 집계한다 (Issue 2)")
+  @DisplayName("finishQuiz: 8초 뒤 스케줄러가 호출하면 회차를 FINISHED로 변경하고 결과를 집계한다 (Issue 2)")
   void finishQuiz_success() {
     Long roomId = 42L;
     Long runId = 77L;
@@ -605,8 +607,8 @@ class QuizCoreTxServiceTest {
 
     assertThat(result.processed()).isTrue();
     assertThat(question.getClosedAt()).isEqualTo(Instant.parse("2026-11-04T10:00:21Z"));
-    // 피드백 3초는 실제로 닫은 10:00:25부터 센다. 기록 시각(21초) 기준이면 이미 지난 24초가 된다.
-    assertThat(result.nextOpensAt()).isEqualTo(Instant.parse("2026-11-04T10:00:28Z"));
+    // 정답 연출과 확인 8초는 실제로 닫은 10:00:25부터 센다. 기록 시각(21초) 기준이면 확인 시간이 줄어든다.
+    assertThat(result.nextOpensAt()).isEqualTo(Instant.parse("2026-11-04T10:00:33Z"));
   }
 
   /** 지정한 시각에 멈춘 시계로 서비스를 하나 더 만든다. 목은 이 테스트 클래스의 것을 그대로 쓴다. */

@@ -115,6 +115,20 @@ class AnswerTxServiceTest {
   }
 
   @Test
+  @DisplayName("학생 시작 준비 중에는 선택지 조회나 답안 저장 전에 거부한다")
+  void preparationRejectsAnswersBeforeOpenedAt() {
+    var run = QuizRun.builder().id(77L).roomId(42L).status(QuizRunStatus.RUNNING).build();
+    var question = RunQuestion.builder().id(812L).quizRun(run).status(RunQuestionStatus.OPEN)
+        .openedAt(Instant.now(clock).plusSeconds(3)).closesAt(Instant.now(clock).plusSeconds(63)).build();
+    given(runQuestionRepository.findById(812L)).willReturn(Optional.of(question));
+    assertThatThrownBy(() -> answerTxService.submitAnswer(42L, 900L,
+        new SubmitAnswerRequest(812L, 3001L), Set.of(900L)))
+        .isInstanceOfSatisfying(BusinessException.class,
+            error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.QUESTION_CLOSED));
+    verifyNoInteractions(answerRepository, runChoiceRepository);
+  }
+
+  @Test
   @DisplayName("참가자가 기존 답변을 변경하면 수정(updateChoice)하고 덮어쓴다")
   void submitAnswer_existingAnswer_updatesChoice() {
     Long roomId = 42L;
