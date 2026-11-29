@@ -55,7 +55,7 @@ public class AnswerProgressPublisher implements RoomTaskCanceller {
 
   @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
   public void onQuizChanged(QuizStateChangedEvent event) {
-    // 마감 직전 집계는 마감 뒤에도 0.5초 간격으로 보낸다. 교수 화면은 3초 피드백 동안에도 응답 수를 표시한다.
+    // 마감 직전 집계는 마감 뒤에도 0.5초 간격으로 보낸다. 교수 화면은 피드백 동안에도 응답 수를 표시한다.
     if (event.message() instanceof QuestionClosedMessage closed) {
       var progress = progressByRoom.get(event.roomId());
       if (progress != null && progress.questionId.equals(closed.runQuestionId())) return;
