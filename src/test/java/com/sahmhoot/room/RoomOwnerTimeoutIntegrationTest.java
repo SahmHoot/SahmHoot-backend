@@ -145,7 +145,9 @@ class RoomOwnerTimeoutIntegrationTest {
         new CreateQuestionSetRequest("문제집", null, Visibility.PRIVATE)).id();
     questions.add(setId, owner.getId(), new QuestionWriteRequest(QuestionType.MULTIPLE_CHOICE, "문항", 10,
         List.of(new ChoiceRequest("정답", true), new ChoiceRequest("오답", false))));
+    clock.setTo(T0.minusSeconds(3));
     var quiz = quizzes.startQuiz(roomId, new StartQuizRequest(setId), owner.getId());
+    clock.setTo(T0);
     var choice = choices.findByRunQuestionIdOrderByOrderNoAsc(quiz.firstRunQuestionId()).getFirst();
     answers.submitAnswer(roomId, participantId, new SubmitAnswerRequest(quiz.firstRunQuestionId(), choice.getId()));
     clearInvocations(messaging);

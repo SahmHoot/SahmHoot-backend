@@ -25,7 +25,6 @@ import com.sahmhoot.quiz.service.port.QuestionSetSnapshot;
 import com.sahmhoot.quiz.service.port.RoomPort;
 import com.sahmhoot.quiz.service.port.RoomSnapshot;
 import com.sahmhoot.quiz.service.port.RoomStatus;
-import java.time.Duration;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -137,7 +136,7 @@ public class QuizCoreTxService {
 
   /**
    * 문항 마감 트랜잭션.
-   * 실시간 규격: 마지막 문항이어도 즉시 FINISHED로 가지 않고 QUESTION_CLOSED(isLast=true) 처리 후 3초 피드백 기간을 둔다.
+   * 실시간 규격: 마지막 문항이어도 즉시 FINISHED로 가지 않고 QUESTION_CLOSED(isLast=true) 처리 후 정답 공개 연출·문제 확인 8초를 둔다.
    */
   @Transactional
   public CloseQuestionResult closeQuestion(Long roomId, Long runQuestionId) {
@@ -169,9 +168,9 @@ public class QuizCoreTxService {
         ? allQuestions.get(currentIndex + 1).getOrderNo()
         : null;
 
-    // 피드백 3초는 실제로 닫은 지금부터 센다. 기록용 actualClosedAt(최대 closesAt + 1초)에서 세면
+    // 정답 공개 연출 3초와 기존 문제 확인 5초는 실제로 닫은 지금부터 센다. 기록용 actualClosedAt(최대 closesAt + 1초)에서 세면
     // 마감 예약이 늦게 실행됐을 때 이미 지난 시각이 되어 다음 문항이 피드백 없이 바로 열린다(#23).
-    Instant nextOpensAt = now.plusSeconds(3);
+    Instant nextOpensAt = now.plusSeconds(QuizTiming.FEEDBACK_SECONDS);
     CloseQuestionResult result = CloseQuestionResult.closed(
         quizRun.getId(),
         question.getId(),
@@ -189,7 +188,7 @@ public class QuizCoreTxService {
 
   /**
    * 퀴즈 종료 및 결과 집계 트랜잭션.
-   * 후속 스케줄러 연동 시 마지막 문항 마감 3초 뒤 호출한다.
+   * 후속 스케줄러 연동 시 마지막 문항의 정답 확인·카운트다운 뒤 호출한다.
    */
   @Transactional
   public QuizResultResponse finishQuiz(Long roomId, Long runId) {
@@ -244,8 +243,9 @@ public class QuizCoreTxService {
     }
 
     Instant now = Instant.now(clock);
-    Instant closesAt = closesAtFrom(now, question.getTimeLimitSeconds());
-    question.open(now, closesAt);
+    // 다음 문항은 즉시 공개한다. DB 반올림으로 시작 시각이 미래로 밀리지 않게 한다.
+    Instant closesAt = ceilToSecond(now.plusSeconds(question.getTimeLimitSeconds()));
+    question.open(now.truncatedTo(ChronoUnit.SECONDS), closesAt);
     runQuestionRepository.save(question);
     publishQuestionOpened(quizRun, question, questionIndex + 1, questions.size());
     log.info("Opened runQuestionId={} (orderNo={}) until {}", question.getId(), orderNo, closesAt);
@@ -289,23 +289,19 @@ public class QuizCoreTxService {
     }
 
     RunQuestion firstQuestion = questions.getFirst();
-    Instant openedAt = Instant.now(clock);
-    Instant closesAt = closesAtFrom(openedAt, firstQuestion.getTimeLimitSeconds());
+    // 첫 문항의 제한시간 앞에 학생 시작 연출을 위한 준비 시간을 확보한다.
+    Instant openedAt = ceilToSecond(Instant.now(clock).plusSeconds(3));
+    Instant closesAt = openedAt.plusSeconds(firstQuestion.getTimeLimitSeconds());
     firstQuestion.open(openedAt, closesAt);
     runQuestionRepository.save(firstQuestion);
     publishQuestionOpened(quizRun, firstQuestion, 1, questions.size());
     return new StartQuizResponse(quizRun.getId(), questions.size(), firstQuestion.getId(), closesAt);
   }
 
-  /**
-   * 문항 마감 시각. 여는 시각 + 제한시간을 초 단위로 올림한다(#23).
-   * closes_at 컬럼(datetime)은 초 미만을 반올림해 저장하므로, 소수점이 남으면 학생에게 보낸 마감 시각·
-   * 마감 예약 시각과 DB로 하는 답 검증 시각이 최대 0.5초 어긋난다. 올림이라 제한시간이 줄지는 않는다.
-   */
-  private Instant closesAtFrom(Instant openedAt, int timeLimitSeconds) {
-    Instant closesAt = openedAt.plus(Duration.ofSeconds(timeLimitSeconds));
-    Instant wholeSeconds = closesAt.truncatedTo(ChronoUnit.SECONDS);
-    return wholeSeconds.equals(closesAt) ? closesAt : wholeSeconds.plusSeconds(1);
+  /** DB의 초 단위 정밀도에 맞추면서 준비 시간과 풀이 제한시간을 줄이지 않는다. */
+  private static Instant ceilToSecond(Instant time) {
+    Instant wholeSeconds = time.truncatedTo(ChronoUnit.SECONDS);
+    return wholeSeconds.equals(time) ? time : wholeSeconds.plusSeconds(1);
   }
 
   private int findQuestionIndex(List<RunQuestion> questions, Long questionId) {

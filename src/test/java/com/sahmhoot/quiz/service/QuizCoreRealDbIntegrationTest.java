@@ -42,6 +42,10 @@ import com.sahmhoot.quiz.service.port.QuestionSetSnapshot;
 import com.sahmhoot.quiz.service.port.RoomPort;
 import com.sahmhoot.quiz.service.port.RoomSnapshot;
 import com.sahmhoot.quiz.service.port.RoomStatus;
+import com.sahmhoot.quiz.schedule.MutableClock;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -52,6 +56,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -75,6 +81,13 @@ import org.springframework.transaction.support.TransactionTemplate;
 @SpringBootTest
 @ActiveProfiles({"local", "test"})
 class QuizCoreRealDbIntegrationTest {
+
+  @TestConfiguration
+  static class TestTimeConfig {
+    @Bean @Primary MutableClock testClock() { return new MutableClock(Instant.now()); }
+  }
+
+  @Autowired private MutableClock testClock;
 
   private static final Long HOST_USER_ID = 100L;
   private static final Long STUDENT_1_USER_ID = 201L;
@@ -160,6 +173,7 @@ class QuizCoreRealDbIntegrationTest {
 
   @BeforeEach
   void setUpData() {
+    testClock.setTo(Instant.now());
     cleanUpData();
     seedTestData();
   }
@@ -279,6 +293,7 @@ class QuizCoreRealDbIntegrationTest {
     );
 
     Long runId = startResponse.runId();
+    testClock.setTo(runQuestionRepository.findById(startResponse.firstRunQuestionId()).orElseThrow().getOpenedAt());
     assertThat(runId).isNotNull();
     assertThat(startResponse.totalQuestions()).isEqualTo(2);
 
@@ -619,9 +634,41 @@ class QuizCoreRealDbIntegrationTest {
         Integer.class, run.getId())).isZero();
   }
 
+  @ParameterizedTest
+  @ValueSource(ints = {200, 700})
+  void fractionalClockKeepsAnswerAcceptanceAlignedWithQuestionOpening(int fractionMillis) {
+    testClock.setTo(Instant.parse("2026-11-27T10:00:00Z").plusMillis(fractionMillis));
+    var started = quizCoreService.startQuiz(ROOM_ID, new StartQuizRequest(QUESTION_SET_ID), HOST_USER_ID);
+    var opened = ArgumentCaptor.forClass(QuestionOpenedMessage.class);
+    verify(messagingTemplate).convertAndSend(eq(QUIZ_DESTINATION), opened.capture());
+    var first = opened.getValue();
+    Instant firstStart = first.closesAt().minusSeconds(first.timeLimitSeconds());
+    assertThat(firstStart).isEqualTo(Instant.parse("2026-11-27T10:00:04Z"));
+    assertThat(runQuestionRepository.findById(first.runQuestionId()).orElseThrow().getOpenedAt())
+        .isEqualTo(firstStart);
+    var firstChoice = runChoiceRepository.findByRunQuestionIdOrderByOrderNoAsc(first.runQuestionId()).getFirst();
+    var firstAnswer = new SubmitAnswerRequest(first.runQuestionId(), firstChoice.getId());
+    testClock.setTo(firstStart.minusMillis(1));
+    assertThatThrownBy(() -> answerService.submitAnswer(ROOM_ID, PARTICIPANT_1_ID, firstAnswer))
+        .isInstanceOfSatisfying(BusinessException.class,
+            error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.QUESTION_CLOSED));
+    testClock.setTo(firstStart);
+    assertThat(answerService.submitAnswer(ROOM_ID, PARTICIPANT_1_ID, firstAnswer).answeredCount()).isEqualTo(1);
+
+    quizCoreService.closeQuestion(ROOM_ID, first.runQuestionId());
+    testClock.setTo(firstStart.plusSeconds(8).plusMillis(700));
+    quizCoreService.openQuestion(ROOM_ID, started.runId(), 2);
+    var next = runQuestionRepository.findByQuizRunIdOrderByOrderNoAsc(started.runId()).get(1);
+    var nextChoice = runChoiceRepository.findByRunQuestionIdOrderByOrderNoAsc(next.getId()).getFirst();
+    testClock.setTo(Instant.now(testClock).plusMillis(100));
+    assertThat(answerService.submitAnswer(ROOM_ID, PARTICIPANT_1_ID,
+        new SubmitAnswerRequest(next.getId(), nextChoice.getId())).answeredCount()).isEqualTo(1);
+  }
+
   @Test
   void answerProgressIsSentAfterCommitWhileRoomLockIsHeld() {
     var started = quizCoreService.startQuiz(ROOM_ID, new StartQuizRequest(QUESTION_SET_ID), HOST_USER_ID);
+    testClock.setTo(runQuestionRepository.findById(started.firstRunQuestionId()).orElseThrow().getOpenedAt());
     var choice = runChoiceRepository.findByRunQuestionIdOrderByOrderNoAsc(started.firstRunQuestionId()).getFirst();
     var committedCounts = new ArrayList<Integer>();
     var lockStates = new ArrayList<Boolean>();
@@ -652,6 +699,7 @@ class QuizCoreRealDbIntegrationTest {
   @Test
   void rolledBackAnswerDoesNotPublishProgressOrCloseQuestion() {
     var started = quizCoreService.startQuiz(ROOM_ID, new StartQuizRequest(QUESTION_SET_ID), HOST_USER_ID);
+    testClock.setTo(runQuestionRepository.findById(started.firstRunQuestionId()).orElseThrow().getOpenedAt());
     var choice = runChoiceRepository.findByRunQuestionIdOrderByOrderNoAsc(started.firstRunQuestionId()).getFirst();
     clearInvocations(messagingTemplate);
     org.mockito.Mockito.doThrow(new IllegalStateException("test count failure"))
@@ -678,6 +726,7 @@ class QuizCoreRealDbIntegrationTest {
         HOST_USER_ID
     );
     Long q1Id = startResponse.firstRunQuestionId();
+    testClock.setTo(runQuestionRepository.findById(q1Id).orElseThrow().getOpenedAt());
 
     List<RunChoice> q1Choices = runChoiceRepository.findByRunQuestionIdOrderByOrderNoAsc(q1Id);
     RunChoice stackChoice = q1Choices.stream().filter(RunChoice::isCorrect).findFirst().orElseThrow();

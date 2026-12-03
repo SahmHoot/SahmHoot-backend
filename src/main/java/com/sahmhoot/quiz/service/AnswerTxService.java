@@ -91,6 +91,11 @@ public class AnswerTxService {
       throw new BusinessException(ErrorCode.QUESTION_CLOSED);
     }
 
+    // QUESTION_OPENED로 준비 시각을 미리 알리더라도 실제 풀이 시작 전에는 답을 받지 않는다.
+    if (question.getOpenedAt() != null && now.isBefore(question.getOpenedAt())) {
+      throw new BusinessException(ErrorCode.QUESTION_CLOSED);
+    }
+
     // 06 규격 5절: 마감 예정 시각이 있는 문항만 closes_at + 1초까지 답을 받는다.
     Instant lastAcceptedAt = question.getClosesAt().plusSeconds(1);
     if (now.isAfter(lastAcceptedAt)) {

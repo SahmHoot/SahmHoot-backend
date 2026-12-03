@@ -33,6 +33,7 @@ import com.sahmhoot.websocket.presence.RoomPresencePort;
 import java.lang.reflect.Type;
 import java.net.URI;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -155,6 +156,8 @@ class AnswerRealtimeIntegrationTest {
     var options = choices.findByRunQuestionIdOrderByOrderNoAsc(quiz.firstRunQuestionId());
     correctChoice = options.stream().filter(choice -> choice.isCorrect()).findFirst().orElseThrow().getId();
     wrongChoice = options.stream().filter(choice -> !choice.isCorrect()).findFirst().orElseThrow().getId();
+    // 실제 소켓 테스트도 서버가 공지한 첫 문항 준비 종료를 기다린다.
+    await(() -> !quiz.closesAt().minusSeconds(60).isAfter(Instant.now()));
   }
 
   @AfterEach void cleanup() {

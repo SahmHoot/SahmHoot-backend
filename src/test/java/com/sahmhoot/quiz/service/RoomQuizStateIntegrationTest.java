@@ -104,7 +104,7 @@ class RoomQuizStateIntegrationTest {
   private Long otherParticipantId;
 
   @BeforeEach void setup() {
-    clock.setTo(T0);
+    clock.setTo(T0.minusSeconds(3));
     scheduler.reset();
     owner = user(Role.PROFESSOR, "교수");
     student = user(Role.STUDENT, "학생실명");
@@ -162,7 +162,7 @@ class RoomQuizStateIntegrationTest {
     scheduler.runNext();
     state(student).andExpect(jsonPath("$.quiz.phase").value("FEEDBACK"))
         .andExpect(jsonPath("$.quiz.currentQuestion.correctChoiceId").value(correct))
-        .andExpect(jsonPath("$.quiz.nextOpensAt").value(T0.plusSeconds(14).toString()))
+        .andExpect(jsonPath("$.quiz.nextOpensAt").value(T0.plusSeconds(19).toString()))
         .andExpect(jsonPath("$.quiz.result").value(nullValue()));
     state(owner).andExpect(jsonPath("$.progress").doesNotExist());
     scheduler.runNext();
@@ -194,14 +194,14 @@ class RoomQuizStateIntegrationTest {
     scheduler.runNext();
     assertThat(runQuestions.findById(started.firstRunQuestionId()).orElseThrow().getClosedAt())
         .isEqualTo(T0.plusSeconds(11));
-    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(19));
+    assertThat(scheduler.pendingTimes()).containsExactly(T0.plusSeconds(24));
     state(student).andExpect(jsonPath("$.serverTime").value(T0.plusSeconds(16).toString()))
-        .andExpect(jsonPath("$.quiz.nextOpensAt").value(T0.plusSeconds(19).toString()));
+        .andExpect(jsonPath("$.quiz.nextOpensAt").value(T0.plusSeconds(24).toString()));
     var sent = ArgumentCaptor.forClass(Object.class);
     verify(messaging, atLeastOnce()).convertAndSend(eq("/topic/rooms/" + roomId + "/quiz"), sent.capture());
     assertThat(sent.getAllValues()).filteredOn(QuestionClosedMessage.class::isInstance).singleElement()
         .isInstanceOfSatisfying(QuestionClosedMessage.class,
-            message -> assertThat(message.nextOpensAt()).isEqualTo(T0.plusSeconds(19)));
+            message -> assertThat(message.nextOpensAt()).isEqualTo(T0.plusSeconds(24)));
     management.close(roomId, owner.getId());
     assertThat(feedback.nextOpensAt(roomId, started.runId(), started.firstRunQuestionId())).isEmpty();
     assertThat(scheduler.pendingCount(roomId)).isZero();
@@ -218,7 +218,7 @@ class RoomQuizStateIntegrationTest {
 
     for (User user : List.of(student, owner)) {
       state(user).andExpect(jsonPath("$.quiz.phase").value("FEEDBACK"))
-          .andExpect(jsonPath("$.quiz.nextOpensAt").value(T0.plusSeconds(8).toString()));
+          .andExpect(jsonPath("$.quiz.nextOpensAt").value(T0.plusSeconds(13).toString()));
     }
   }
 
@@ -254,7 +254,11 @@ class RoomQuizStateIntegrationTest {
     state(owner).andExpect(jsonPath("$.quiz.phase").value("QUESTION"));
   }
 
-  private StartQuizResponse start() { return quizzes.startQuiz(roomId, new StartQuizRequest(setId), owner.getId()); }
+  private StartQuizResponse start() {
+    var started = quizzes.startQuiz(roomId, new StartQuizRequest(setId), owner.getId());
+    clock.setTo(runQuestions.findById(started.firstRunQuestionId()).orElseThrow().getOpenedAt());
+    return started;
+  }
   private String path() { return "/api/rooms/" + roomId + "/state"; }
   private String token(User user) { return "Bearer " + jwt.issue(user.getId(), user.getRole()).accessToken(); }
   private ResultActions state(User user) throws Exception {
