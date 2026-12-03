@@ -56,6 +56,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -630,6 +632,37 @@ class QuizCoreRealDbIntegrationTest {
     assertThat(jdbcTemplate.queryForObject(
         "SELECT COUNT(*) FROM run_choices rc JOIN run_questions rq ON rc.run_question_id = rq.id WHERE rq.quiz_run_id = ?",
         Integer.class, run.getId())).isZero();
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {200, 700})
+  void fractionalClockKeepsAnswerAcceptanceAlignedWithQuestionOpening(int fractionMillis) {
+    testClock.setTo(Instant.parse("2026-11-27T10:00:00Z").plusMillis(fractionMillis));
+    var started = quizCoreService.startQuiz(ROOM_ID, new StartQuizRequest(QUESTION_SET_ID), HOST_USER_ID);
+    var opened = ArgumentCaptor.forClass(QuestionOpenedMessage.class);
+    verify(messagingTemplate).convertAndSend(eq(QUIZ_DESTINATION), opened.capture());
+    var first = opened.getValue();
+    Instant firstStart = first.closesAt().minusSeconds(first.timeLimitSeconds());
+    assertThat(firstStart).isEqualTo(Instant.parse("2026-11-27T10:00:04Z"));
+    assertThat(runQuestionRepository.findById(first.runQuestionId()).orElseThrow().getOpenedAt())
+        .isEqualTo(firstStart);
+    var firstChoice = runChoiceRepository.findByRunQuestionIdOrderByOrderNoAsc(first.runQuestionId()).getFirst();
+    var firstAnswer = new SubmitAnswerRequest(first.runQuestionId(), firstChoice.getId());
+    testClock.setTo(firstStart.minusMillis(1));
+    assertThatThrownBy(() -> answerService.submitAnswer(ROOM_ID, PARTICIPANT_1_ID, firstAnswer))
+        .isInstanceOfSatisfying(BusinessException.class,
+            error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.QUESTION_CLOSED));
+    testClock.setTo(firstStart);
+    assertThat(answerService.submitAnswer(ROOM_ID, PARTICIPANT_1_ID, firstAnswer).answeredCount()).isEqualTo(1);
+
+    quizCoreService.closeQuestion(ROOM_ID, first.runQuestionId());
+    testClock.setTo(firstStart.plusSeconds(8).plusMillis(700));
+    quizCoreService.openQuestion(ROOM_ID, started.runId(), 2);
+    var next = runQuestionRepository.findByQuizRunIdOrderByOrderNoAsc(started.runId()).get(1);
+    var nextChoice = runChoiceRepository.findByRunQuestionIdOrderByOrderNoAsc(next.getId()).getFirst();
+    testClock.setTo(Instant.now(testClock).plusMillis(100));
+    assertThat(answerService.submitAnswer(ROOM_ID, PARTICIPANT_1_ID,
+        new SubmitAnswerRequest(next.getId(), nextChoice.getId())).answeredCount()).isEqualTo(1);
   }
 
   @Test

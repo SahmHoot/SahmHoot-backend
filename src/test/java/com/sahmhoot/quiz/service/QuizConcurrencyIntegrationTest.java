@@ -156,8 +156,8 @@ class QuizConcurrencyIntegrationTest {
     assertThat(questionStatus(questionId)).isEqualTo("CLOSED");
     assertThat(quizMessageCount(QuestionClosedMessage.class)).isEqualTo(1);
     assertThat(openQuestionCount(started.runId())).isZero();
-    // 원래 마감 예약(T0+11)은 남아도 실행 때 아무것도 하지 않는다. 다음 문항 예약은 실제 마감 3초 뒤 하나뿐이다.
-    assertThat(scheduler.pendingTimes()).containsExactlyInAnyOrder(T0.plusSeconds(11), T0.plusSeconds(8));
+    // 원래 마감 예약(T0+14)은 남아도 실행 때 아무것도 하지 않는다. 다음 문항 예약은 실제 마감 8초 뒤 하나뿐이다.
+    assertThat(scheduler.pendingTimes()).containsExactlyInAnyOrder(T0.plusSeconds(14), T0.plusSeconds(13));
   }
 
   @Test
@@ -199,7 +199,7 @@ class QuizConcurrencyIntegrationTest {
     clock.setTo(T0.plusSeconds(5));
     answerService.submitAnswer(roomId, participants.get(0), new SubmitAnswerRequest(questionId, choiceId));
     // 답을 받는 마지막 시각(closes_at + 1초). 마감 예약이 실행되는 시각과 같다.
-    clock.setTo(T0.plusSeconds(11));
+    clock.setTo(T0.plusSeconds(14));
 
     List<Throwable> errors = race(List.of(
         () -> { quizCoreService.abortQuiz(roomId, started.runId(), professor.getId()); return null; },
